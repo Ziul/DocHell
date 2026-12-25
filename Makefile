@@ -1,69 +1,86 @@
 
-BIBTEX = bibtex
-# LATEX = pdflatex
+# Tools
+PANDOC = pandoc
 LATEX = xelatex
-DVIPS = dvips
-PS2PDF = ps2pdf
-TEMPLATE = ieee
+LATEXMK = latexmk
 
+# Document configuration
+TEMPLATE = ieee
 VERSION = 0.1.0
 
-SOURCES = $(wildcard ./*.*)
+# Directory structure
+ROOT_DIR = .
+SECTION_DIR = $(ROOT_DIR)/sections
+ASSET_DIR = $(ROOT_DIR)/assets
+SOURCE_DIR = $(ROOT_DIR)/src
 
-NPROCS := 1
-OS := $(shell uname)
-export NPROCS
+BIB_FILE = $(ROOT_DIR)/bibliography.bib
+CSL_FILE = $(ROOT_DIR)/abnt.csl
 
-ifeq ($J,)
+# Main files
+MAIN_FILE = $(ROOT_DIR)/main.md
+TEX_FILE = $(ROOT_DIR)/main.tex
+PDF_FILE = $(ROOT_DIR)/main.pdf
 
-ifeq ($(OS),Linux)
-  NPROCS := $(shell grep -c ^processor /proc/cpuinfo)
-else ifeq ($(OS),Darwin)
-  # NPROCS := $(shell system_profiler | awk '/Number of CPUs/ {print $$4}{next;}')
-  NPROCS := 1
-endif # $(OS)
+# Markdown sections, sorted alphabetically
+MD_FILES = $(sort $(wildcard $(SECTION_DIR)/*.md))
 
-else
-  NPROCS := $J
-endif # $J
+# Resource paths (Linux/macOS separator: :)
+RESOURCE_PATH = $(ROOT_DIR):$(SECTION_DIR):$(ASSET_DIR):$(SOURCE_DIR)
 
-.PHONY: all clean dist-clean
+PANDOC_FILTERS = --filter=pandoc-plot
 
-TEX_FILES := $(shell find . -type f -name "*.tex")
-MD_FILES := $(shell find . -type f -name "*.md" | grep -v "README.md")
+# Parallel jobs
+NPROCS ?= $(shell \
+    if [ "$$(uname)" = "Linux" ]; then \
+        nproc; \
+    else \
+        echo 1; \
+    fi \
+)
 
-all: convert
-	@echo "Using" $(NPROCS) "jobs"
-	@for file in $(TEX_FILES); do \
-	    echo "Processing $$file"; \
-	    latexmk -xelatex $$file; \
-	done
-	@for file in $(shell find . -type f -name "*.pdf"); do \
-		echo "----- $$file"; \
-		pdfinfo $$file; \
-	done
+.PHONY: all convert pdf clean dist-clean install
 
-convert:
-	@echo files: $(MD_FILES)
-	@for file in $(MD_FILES); do \
-	    echo "Converting $$file" using $(TEMPLATE); \
-	    output=$${file%.md}.tex; \
-	    pandoc --read=markdown --write=latex --output=testdoc.tex --template=$(TEMPLATE).latex $$file -o $$output --listings --biblatex --csl abnt.csl ; \
-	done
+all: pdf
 
-$(TARGET): $(MAIN_FILE) $(SOURCES)
-	$(MAKE) clean
-	$(LATEX) $(MAIN_FILE)
-	$(LATEX) -interaction=batchmode $(MAIN_FILE)
-	@mv $(PDF_FILE) $(TARGET)
+# Generate a single LaTeX document from Markdown sources
+convert: $(TEX_FILE)
 
+$(TEX_FILE): $(MAIN_FILE) $(MD_FILES) $(TEMPLATE).latex $(CSL_FILE)
+	@echo "Converting Markdown files:"
+	@printf '  %s\n' $(MAIN_FILE) $(MD_FILES)
+	$(PANDOC) \
+		--read=markdown \
+		--write=latex \
+		--template=$(TEMPLATE).latex \
+		--resource-path=$(RESOURCE_PATH) \
+		--listings \
+		--biblatex \
+		--bibliography=$(BIB_FILE) \
+		--csl=$(CSL_FILE) \
+		-o $@ \
+		$(MAIN_FILE) $(MD_FILES)
+
+# Compile LaTeX into PDF
+pdf: $(PDF_FILE)
+
+$(PDF_FILE): $(TEX_FILE)
+	$(LATEXMK) -$(LATEX) \
+		-interaction=nonstopmode \
+		-halt-on-error \
+		$<
+
+# Remove temporary compilation files
 clean:
-	rm -rf *~ *.dvi *.ps *.backup *.aux *.log *.out *.xdv *.fls *.fdb_latexmk
+	rm -f *.aux *.log *.out *.xdv *.fls *.fdb_latexmk *.xdv *.tex
 	rm -f *.lof *.lot *.bbl *.blg *.brf *.toc *.idx *.lol *.bcf *.xml
 
+# Remove generated files as well
+dist-clean: clean
+	rm -f $(TEX_FILE) $(PDF_FILE)
+
+# Install local fonts
 install:
-	#echo deb http://br.archive.ubuntu.com/ubuntu/ jammy multiverse > /etc/apt/sources.list
-	#apt update -qq
-	# apt install -y pandoc pandoc-citeproc latexmk
-	cp -v *.ttf /usr/local/share/fonts
+	mkdir -p ~/.local/share/fonts
+	cp -v *.ttf ~/.local/share/fonts/
 	fc-cache -fv
